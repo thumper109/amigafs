@@ -1,0 +1,17 @@
+# Build artifacts
+amiga/*.o
+amiga/amigafsd
+*.lha
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# FS-UAE / Workbench metadata
+*.uaem
+
+# Editor
+.vscode/
