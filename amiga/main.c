@@ -36,7 +36,15 @@
 #include "open_files.h"
 #include "handler.h"
 
-const char __attribute__((used)) verstag[] = "$VER: amigafsd 1.0 (21.12.2026)";
+#ifndef AMIGAFS_BUILD_DATE
+#define AMIGAFS_BUILD_DATE __DATE__
+#endif
+#ifndef AMIGAFS_AMIGA_DATE
+#define AMIGAFS_AMIGA_DATE __DATE__
+#endif
+
+const char __attribute__((used)) verstag[] =
+    "$VER: amigafsd 0.0 (" AMIGAFS_AMIGA_DATE ")";
 
 struct Library *SocketBase = NULL;
 
@@ -67,7 +75,7 @@ static void print_banner(LONG port)
     LONG u;
     BOOL any = FALSE;
 
-    Printf((CONST_STRPTR)"amigafsd 1.0 listening on TCP port %ld (floppies:", port);
+    Printf((CONST_STRPTR)"amigafsd " AMIGAFS_BUILD_DATE " listening on TCP port %ld (floppies:", port);
     for (u = 0; u < DISK_MAX_UNITS; u++) {
         if (disk_ops_unit_present(u)) {
             Printf((CONST_STRPTR)" DF%ld", u);

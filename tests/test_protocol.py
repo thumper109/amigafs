@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "linux"))
 
 from mock_server import MockAmigaServer  # noqa: E402
-from mount_amiga import AmigaFS, FuseOSError  # noqa: E402
+from mount_amiga import AmigaFS, FuseOSError, parse_args  # noqa: E402
 from proto_client import (  # noqa: E402
     PROTO,
     AmigaClient,
@@ -201,8 +201,16 @@ class RpcAndFuseIntegrationTests(unittest.TestCase):
         bsize, total, free_b = self.client.statfs("/")
         self.assertEqual((bsize, total, free_b), (512, 20480, 10240))
 
+    def test_mount_cli_defaults_for_slow_links(self) -> None:
+        args = parse_args(["192.168.1.50"])
+        self.assertEqual(args.cache_ttl, 30.0)
+        self.assertEqual(args.subtype, "sshfs")
+        args_custom = parse_args(["192.168.1.50", "--subtype", "amigafs", "--cache-ttl", "60"])
+        self.assertEqual(args_custom.subtype, "amigafs")
+        self.assertEqual(args_custom.cache_ttl, 60.0)
+
     def test_fuse_dolphin_optimizations(self) -> None:
-        fs = AmigaFS(self.client, cache_ttl=5.0, filter_root_probes=True)
+        fs = AmigaFS(self.client, cache_ttl=30.0, filter_root_probes=True)
         rpc_calls = 0
         orig_call = self.client._call
 
@@ -213,9 +221,13 @@ class RpcAndFuseIntegrationTests(unittest.TestCase):
 
         self.client._call = counted_call  # type: ignore[method-assign]
 
-        # 1. Root readdir populates attr cache in 1 RPC
-        names = fs.readdir("/", 0)
-        self.assertIn("DF0.adf", names)
+        # 1. Root readdir populates attr cache in 1 RPC and supplies DT_DIR/DT_REG stats
+        entries = fs.readdir("/", 0)
+        entry_map = {name: st for name, st, _off in entries}
+        self.assertIn("DF0.adf", entry_map)
+        self.assertIn("RAM", entry_map)
+        self.assertTrue(entry_map["RAM"]["st_mode"] & 0o040000)
+        self.assertTrue(entry_map["DF0.adf"]["st_mode"] & 0o100000)
         self.assertEqual(rpc_calls, 1)
 
         # 2. Follow-up getattr on every child hits cache (0 extra RPCs)
@@ -225,8 +237,15 @@ class RpcAndFuseIntegrationTests(unittest.TestCase):
         self.assertTrue(st_ram["st_mode"] & 0o040000)
         self.assertEqual(rpc_calls, 1)
 
-        # 3. Desktop junk probes & xattrs cost 0 RPCs
-        for probe in ("/.directory", "/.Trash-1000", "/.xdg-volume-info", "/autorun.inf"):
+        # 3. Desktop junk probes (root AND subdirs) & xattrs cost 0 RPCs
+        for probe in (
+            "/.directory",
+            "/.Trash-1000",
+            "/.xdg-volume-info",
+            "/autorun.inf",
+            "/RAM/.directory",
+            "/RAM/.hidden",
+        ):
             with self.assertRaises(FuseOSError) as ctx:
                 fs.getattr(probe)
             self.assertEqual(ctx.exception.errno, errno.ENOENT)
@@ -235,7 +254,44 @@ class RpcAndFuseIntegrationTests(unittest.TestCase):
             fs.getxattr("/RAM/hello.txt", "user.xdg.origin.url")
         self.assertEqual(rpc_calls, 1)
 
-        # 4. Partial read via FUSE transfers only requested range
+        # 4. Subdirectory readdir + negative lookup + statfs caching
+        ram_entries = {name for name, _st, _off in fs.readdir("/RAM", 0)}
+        self.assertIn("hello.txt", ram_entries)
+        self.assertEqual(rpc_calls, 2)
+        with self.assertRaises(FuseOSError) as ctx_miss:
+            fs.getattr("/RAM/does_not_exist.txt")
+        self.assertEqual(ctx_miss.exception.errno, errno.ENOENT)
+        # Case-insensitive lookup in cached subdir also costs 0 RPCs
+        st_ci = fs.getattr("/RAM/HELLO.TXT")
+        self.assertEqual(st_ci["st_size"], 65536)
+        self.assertEqual(rpc_calls, 2)
+
+        # statfs is cached per volume across paths
+        s1 = fs.statfs("/RAM")
+        s2 = fs.statfs("/RAM/hello.txt")
+        self.assertEqual(s1, s2)
+        self.assertEqual(rpc_calls, 3)
+
+        # 5. Lazy open + read-head cache: first MIME sniff hits server, repeat costs 0 RPCs
+        fh1 = fs.open("/RAM/hello.txt", os.O_RDONLY)
+        self.assertEqual(rpc_calls, 3)  # deferred open!
+        head1 = fs.read("/RAM/hello.txt", 64, 0, fh1)
+        self.assertEqual(head1[:16], b"0123456789ABCDEF")
+        fs.release("/RAM/hello.txt", fh1)
+        calls_after_first_sniff = rpc_calls
+
+        fh2 = fs.open("/RAM/hello.txt", os.O_RDONLY)
+        head2 = fs.read("/RAM/hello.txt", 64, 0, fh2)
+        fs.release("/RAM/hello.txt", fh2)
+        self.assertEqual(head2, head1)
+        self.assertEqual(rpc_calls, calls_after_first_sniff)  # 0 extra RPCs!
+
+        # clear_caches() forces fresh metadata lookup
+        fs.clear_caches()
+        fs.getattr("/RAM/hello.txt")
+        self.assertGreater(rpc_calls, calls_after_first_sniff)
+
+        # 6. Partial read on raw floppy via FUSE opens eagerly & transfers only requested range
         fh = fs.open("/DF0.adf", os.O_RDONLY)
         chunk = fs.read("/DF0.adf", 64, 0, fh)
         self.assertEqual(len(chunk), 64)

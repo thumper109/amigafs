@@ -1,7 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-CC      := m68k-amigaos-gcc
-CFLAGS  := -O2 -noixemul -m68000 -Wall -Wextra -Wno-unused-parameter -Iprotocol -Iamiga
+CC         := m68k-amigaos-gcc
+BUILD_DATE := $(shell date '+%Y-%m-%d')
+AMIGA_DATE := $(shell date '+%-d.%-m.%Y')
+CFLAGS     := -O2 -noixemul -m68000 -Wall -Wextra -Wno-unused-parameter \
+              -DAMIGAFS_BUILD_DATE=\"$(BUILD_DATE)\" \
+              -DAMIGAFS_AMIGA_DATE=\"$(AMIGA_DATE)\" \
+              -Iprotocol -Iamiga
 TARGET  := amiga/amigafsd
 SRCS    := amiga/main.c \
            amiga/proto_io.c \

@@ -11,12 +11,14 @@ A minimal, **file-manager-friendly** (Dolphin, Nautilus, Thunar, CLI) network fi
 ## Compatibility
 
 ### Amiga Hardware & OS
+
 - **CPU:** Motorola 68000, 68010, 68020, 68030, 68040, 68060 (alignment-safe 68000 binary, Chip RAM DMA track buffer, ~50 KB total runtime RAM).
 - **AmigaOS:** 2.04, 2.1, 3.0, 3.1, 3.1.4, 3.5, 3.9, 3.2, 3.2.1, 3.2.2 (any Kickstart/Workbench V37+).
 - **Floppies:** Auto-detects `DF0:`–`DF3:` and queries `TD_GETGEOMETRY` per inserted disk to support both **880 KiB DD** and **1.76 MiB HD** floppies.
 - **File size limit:** Individual files up to **2 GiB** (classic 32-bit `dos.library` `Seek`/`SetFileSize` limit).
 
 ### Amiga TCP/IP Stacks & Network Interfaces
+
 - **Supported TCP/IP stacks (`bsdsocket.library` v3+):**
   - **Roadshow**
   - **AmiTCP** 3.0b2 and 4.x
@@ -31,10 +33,13 @@ A minimal, **file-manager-friendly** (Dolphin, Nautilus, Thunar, CLI) network fi
 
 ## Why It Stays Fast Over Classic Amiga Links
 
-- **`READDIR` returns full metadata (`Attr`)**: One RPC lists a directory *and* primes the FUSE stat cache, eliminating per-file `getattr` storms.
+- **`READDIR` returns full metadata (`Attr`) + `DT_DIR`/`DT_REG`**: One RPC lists a directory, supplies file types directly to FUSE, and primes the metadata cache (30 s default TTL), eliminating per-file `getattr` storms.
+- **Remote/network storage hint (`subtype=sshfs`)**: Defaults to FUSE subtype `sshfs` (configurable via `--subtype`) so KDE/Dolphin automatically classifies the mount as slow network storage and throttles background previews and MIME sniffing.
+- **Kernel FUSE caching + per-volume `statfs` cache**: Enables Linux kernel `entry_timeout`, `attr_timeout`, `negative_timeout`, and `auto_cache`, plus caches `statfs` per volume so file-manager status bars stop polling the Amiga.
+- **Lazy read-only open + read-head LRU cache**: Repeated MIME-type sniffs and thumbnail opens on regular files are answered locally with zero RPCs while keeping raw floppy (`DFx.adf`) checks live.
 - **Exact offset/length `READ` and `WRITE`**: Desktop MIME sniffing and thumbnailers only read the requested byte range (e.g. 512–4096 bytes) instead of pulling whole files or entire floppy images.
 - **Motor-free floppy status & safe writes**: Listing `~/Amiga` checks `TD_CHANGESTATE` / `TD_PROTSTATUS` without spinning the floppy drive motor. Reads and writes use an 11 KiB Chip RAM track cache, `ETD_*` change-count-guarded I/O (aborting safely if a disk is swapped mid-transfer), `Inhibit("DFx:", DOSTRUE/DOSFALSE)` coordination with AmigaDOS during writes, and automatic motor spin-down on close or after 2 seconds idle.
-- **Zero-RPC local handling of desktop probes**: `getxattr`/`listxattr` and root-level `.directory`/`.Trash-*`/`.xdg-volume-info` probes are answered locally without hitting the Amiga.
+- **Zero-RPC local handling of desktop probes**: `getxattr`/`listxattr`, missing-file lookups inside any cached directory, and desktop probe dotfiles (`.directory`, `.hidden`, `.Trash-*`, `.xdg-*`) are answered locally without hitting the Amiga.
 - **`TCP_NODELAY` + requester suppression**: Disables Nagle delay on both sides and sets `pr_WindowPtr = -1` on AmigaOS so ejected disks never freeze the server with a Workbench requester.
 
 ---
@@ -119,13 +124,21 @@ By default this mounts at `~/Amiga` in the foreground (press `Ctrl-C` or run `fu
 # Custom mountpoint and port
 .venv/bin/python3 linux/mount_amiga.py 192.168.1.50 ~/Amiga --port 4100
 
-# Increase metadata cache TTL for even snappier browsing over slower links
-.venv/bin/python3 linux/mount_amiga.py 192.168.1.50 --cache-ttl 5.0
+# Increase metadata/directory cache TTL (default is 30 s) for slower links
+.venv/bin/python3 linux/mount_amiga.py 192.168.1.50 --cache-ttl 120
+
+# Override FUSE subtype if you want Dolphin to treat the mount as local instead of remote
+.venv/bin/python3 linux/mount_amiga.py 192.168.1.50 --subtype amigafs
+
+# Immediately flush cached listings if you changed files directly on the Amiga
+pkill -USR1 -f mount_amiga.py
 
 # Read or write raw floppy ADF images directly
 cp ~/Amiga/DF0.adf ~/backup_disk.adf
 cp ~/games/demo.adf ~/Amiga/DF0.adf
 ```
+
+> **Tip for Dolphin over slow links:** Turn off **Previews** in Dolphin (toolbar toggle) and avoid showing recursive folder item counts in Details view—Dolphin otherwise opens every file and subfolder in the background just to draw previews and counts.
 
 ---
 
