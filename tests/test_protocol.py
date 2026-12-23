@@ -630,5 +630,42 @@ class RpcAndFuseIntegrationTests(unittest.TestCase):
         self.assertEqual(ctx_gone.exception.errno, errno.ENOENT)
 
 
+class LinuxGuiTests(unittest.TestCase):
+    def test_profile_model_store_and_mount_args(self) -> None:
+        sys.path.insert(0, str(ROOT / "linux"))
+        import amigafs_gui  # noqa: E402
+
+        p1 = amigafs_gui.AmigaProfile(name="Amiga 500++", host="192.168.1.50")
+        self.assertEqual(p1.display_name, "Amiga 500++")
+        self.assertEqual(p1.slug, "Amiga-500")
+        self.assertTrue(p1.mount_point.endswith("/Amiga/Amiga-500"))
+
+        p2 = amigafs_gui.AmigaProfile(name="", host="10.0.0.8", port=4200, subtype="amigafs")
+        self.assertEqual(p2.display_name, "10.0.0.8")
+        self.assertEqual(p2.slug, "10.0.0.8-4200")
+
+        with tempfile.TemporaryDirectory(prefix="amigafs_gui_test_") as td:
+            store = amigafs_gui.ProfileStore(Path(td) / "profiles.json")
+            self.assertEqual(store.load(), [])
+            store.save([p1, p2])
+            loaded = store.load()
+            self.assertEqual(len(loaded), 2)
+            self.assertEqual(loaded[0].host, "192.168.1.50")
+            self.assertEqual(loaded[0].name, "Amiga 500++")
+            self.assertEqual(loaded[1].port, 4200)
+            self.assertEqual(loaded[1].subtype, "amigafs")
+
+        script = amigafs_gui.find_mount_script(ROOT)
+        self.assertIsNotNone(script)
+        assert script is not None
+        args = amigafs_gui.build_mount_args(p1, script)
+        self.assertEqual(args[0], str(script))
+        self.assertEqual(args[1], "192.168.1.50")
+        self.assertIn("--subtype", args)
+        self.assertIn("sshfs", args)
+        self.assertIn("--foreground", args)
+        self.assertTrue((ROOT / "linux" / "amigafs.svg").is_file())
+
+
 if __name__ == "__main__":
     unittest.main()

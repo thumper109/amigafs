@@ -75,9 +75,14 @@ amigafs/
 │   ├── AmigaFSMenuBar.swift    # Native macOS menu bar launcher & multi-mount manager
 │   ├── generate_icon.swift     # Generates Boing-Ball AppIcon.icns
 │   └── build_app.sh            # Builds macos/AmigaFS.app (optional --install)
-├── linux/                      # Thin compatibility wrappers pointing to client/
+├── linux/
+│   ├── amigafs_gui.py          # Desktop-agnostic PySide6 (Qt 6) multi-Amiga GUI
+│   ├── amigafs.svg             # Boing-Ball vector app icon
+│   ├── install_desktop.sh      # Installs ~/.local/bin/amigafs-gui & .desktop entry
+│   ├── requirements-gui.txt    # PySide6 (optional GUI dependency)
+│   └── *.py                    # Thin CLI compatibility wrappers pointing to client/
 └── tests/
-    └── test_protocol.py        # Protocol, ADF I/O, FUSE cache & macOS tests
+    └── test_protocol.py        # Protocol, ADF I/O, FUSE cache, macOS & GUI tests
 ```
 
 ---
@@ -130,6 +135,32 @@ Mount your Amiga (replace `<amiga-ip>` with your Amiga's IP address):
 ```
 
 By default this mounts at `~/Amiga` in the foreground (press `Ctrl-C` or run `fusermount -u ~/Amiga` to unmount). Open `~/Amiga` in **Dolphin** or any file manager.
+
+#### Linux Desktop App (`amigafs-gui`, PySide6)
+
+For a compact, desktop-agnostic Qt 6 window (works across KDE Plasma, GNOME, XFCE, Cinnamon, Sway, Hyprland, and i3 on Wayland and X11 without requiring a system tray):
+
+1. Install **PySide6** via your distro package manager (e.g. `sudo dnf install python3-pyside6` or `sudo apt install python3-pyside6`) or into `.venv`:
+
+```bash
+.venv/bin/pip install -r linux/requirements-gui.txt
+```
+
+2. Run directly or install the application-menu launcher and Boing-Ball icon:
+
+```bash
+# Run directly:
+python3 linux/amigafs_gui.py
+
+# Or install ~/.local/bin/amigafs-gui, desktop entry, and icon:
+make linux-app
+# (Remove later with: linux/install_desktop.sh --uninstall)
+```
+
+Features:
+- Manages **multiple simultaneous Amigas** with saved profiles (`~/.config/amigafs/profiles.json`), each mounted under `~/Amiga/<name>`.
+- One-click **Mount / Eject**, **Open** (opens Dolphin, Nautilus, Thunar, etc. via `xdg-open`), **Flush** cache (`SIGUSR1`), and live **View Log** (`~/.local/state/amigafs/<name>.log`).
+- Optional *"Minimize to tray on close"* toggle only shown when your desktop supports a system tray (off by default).
 
 ### macOS
 

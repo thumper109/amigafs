@@ -16,7 +16,7 @@ SRCS    := amiga/main.c \
            amiga/handler.c
 OBJS    := $(SRCS:.c=.o)
 
-.PHONY: all clean test macos-app
+.PHONY: all clean test macos-app linux-app
 
 all: $(TARGET)
 
@@ -29,9 +29,13 @@ amiga/%.o: amiga/%.c protocol/amigafs_proto.h
 macos-app:
 	macos/build_app.sh
 
+linux-app:
+	linux/install_desktop.sh
+
 test:
 	python3 -m unittest discover -s tests -v
 
 clean:
 	rm -f $(TARGET) $(OBJS)
 	rm -rf macos/AmigaFS.app
+python3 linux/amigafs_gui.py
