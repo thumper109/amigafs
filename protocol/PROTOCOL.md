@@ -1,6 +1,6 @@
 # amigafs Wire Protocol (v1)
 
-This specification mirrors [amigafs_proto.h](amigafs_proto.h), which is the single canonical source of truth compiled into `amigafsd` and parsed directly by `linux/proto_client.py`.
+This specification mirrors [amigafs_proto.h](amigafs_proto.h), which is the single canonical source of truth compiled into `amigafsd` and parsed directly by `client/proto_client.py`.
 
 ## Framing
 

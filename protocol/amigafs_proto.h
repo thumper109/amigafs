@@ -4,8 +4,8 @@
  * amigafs_proto.h - Shared binary RPC protocol definition for amigafs.
  *
  * Single source of truth shared by:
- *   - AmigaOS C server  (amiga/amigafsd)    via #include "amigafs_proto.h"
- *   - Linux FUSE client (linux/proto_client.py) via direct constant parsing
+ *   - AmigaOS C server  (amiga/amigafsd)         via #include "amigafs_proto.h"
+ *   - Python FUSE client (client/proto_client.py) via direct constant parsing
  *
  * Wire framing (all multi-byte integers are big-endian / network byte order):
  *

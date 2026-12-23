@@ -1,10 +1,10 @@
 # amigafs (`amigafsd` + `mount_amiga.py`)
 
-A minimal, **file-manager-friendly** (Dolphin, Nautilus, Thunar, CLI) network filesystem bridge between a Linux PC and any classic **Amiga** running **AmigaOS 2.04 through 3.2.2** over TCP/IP.
+A minimal, **file-manager-friendly** (Dolphin, Nautilus, Thunar, **macOS Finder**, CLI) network filesystem bridge between a **Linux or macOS** machine and any classic **Amiga** running **AmigaOS 2.04 through 3.2.2** over TCP/IP.
 
 - **AmigaOS C server (`amiga/amigafsd`)**: Compiled for Motorola 68000 (runs on 68000–68060) and AmigaOS 2.04–3.2.2 (Kickstart V37–V47) using `bsdsocket.library` v3+, `dos.library`, and `trackdisk.device`. Exposes currently mounted Amiga volumes at `/` alongside virtual raw floppy disk files (`DF0.adf`–`DF3.adf`, both 880 KiB DD and 1.76 MiB HD).
-- **Linux Python FUSE client (`linux/mount_amiga.py`)**: Uses `fusepy` to mount the Amiga at `~/Amiga` over TCP so you can browse, drag-and-drop files, and read/write floppy ADF images directly in **Dolphin** (or CLI tools like `cp`, `dd`, `ls`).
-- **Shared binary RPC protocol (`protocol/amigafs_proto.h`)**: Length-prefixed big-endian frames with a single C header compiled into `amigafsd` and parsed directly by `linux/proto_client.py`.
+- **Linux & macOS Python FUSE client (`client/mount_amiga.py`)**: Uses `fusepy` (`libfuse` on Linux; **FUSE-T** or **macFUSE** on macOS) to mount the Amiga at `~/Amiga` over TCP so you can browse, drag-and-drop files, and read/write floppy ADF images directly in **Dolphin**, **Finder**, or CLI tools (`cp`, `dd`, `ls`). Thin compatibility wrappers remain in `linux/` for existing scripts.
+- **Shared binary RPC protocol (`protocol/amigafs_proto.h`)**: Length-prefixed big-endian frames with a single C header compiled into `amigafsd` and parsed directly by `client/proto_client.py`.
 
 ---
 
@@ -29,17 +29,23 @@ A minimal, **file-manager-friendly** (Dolphin, Nautilus, Thunar, CLI) network fi
 - **Not natively supported:** Older stacks that do not provide `bsdsocket.library` (such as Commodore **AS225r2 / INet225** `socket.library` or **TermiteTCP** without a `bsdsocket.library` wrapper).
 - **Network hardware:** Works over any SANA-II or TCP/IP-supported interface (Ethernet, PCMCIA Wi-Fi/Ethernet, Zorro NICs, serial SLIP/PPP, parallel-port adapters, accelerator networking, or emulator networking).
 
+### Client Platforms
+
+- **Linux:** Python 3 + `fusepy` + system `libfuse2`.
+- **macOS (Apple Silicon & Intel):** Python 3 + `fusepy` + **macFUSE** (4.x kext or 5.x kext / kext-less **FSKit**) or **FUSE-T**.
+
 ---
 
 ## Why It Stays Fast Over Classic Amiga Links
 
 - **`READDIR` returns full metadata (`Attr`) + `DT_DIR`/`DT_REG`**: One RPC lists a directory, supplies file types directly to FUSE, and primes the metadata cache (30 s default TTL), eliminating per-file `getattr` storms.
-- **Remote/network storage hint (`subtype=sshfs`)**: Defaults to FUSE subtype `sshfs` (configurable via `--subtype`) so KDE/Dolphin automatically classifies the mount as slow network storage and throttles background previews and MIME sniffing.
-- **Kernel FUSE caching + per-volume `statfs` cache**: Enables Linux kernel `entry_timeout`, `attr_timeout`, `negative_timeout`, and `auto_cache`, plus caches `statfs` per volume so file-manager status bars stop polling the Amiga.
-- **Lazy read-only open + read-head LRU cache**: Repeated MIME-type sniffs and thumbnail opens on regular files are answered locally with zero RPCs while keeping raw floppy (`DFx.adf`) checks live.
+- **Remote/network storage hints**: Defaults to FUSE subtype `sshfs` on Linux (so KDE/Dolphin classifies the mount as slow network storage) and mounts as a remote volume with `noappledouble` + `noapplexattr`/`nonamedattr` on macOS (stopping Finder and Spotlight from creating `._*` AppleDouble clutter or indexing the Amiga).
+- **Kernel FUSE caching + per-volume `statfs` cache**: Enables kernel `entry_timeout`, `attr_timeout`, `negative_timeout`, and `auto_cache` (Linux & macFUSE), plus caches `statfs` per volume so file-manager status bars stop polling the Amiga.
+- **Lazy read-only open + read-head LRU cache**: Repeated MIME-type sniffs, QuickLook probes, `O_EVTONLY` watches, and thumbnail opens on regular files are answered locally with zero RPCs while keeping raw floppy (`DFx.adf`) checks live.
 - **Exact offset/length `READ` and `WRITE`**: Desktop MIME sniffing and thumbnailers only read the requested byte range (e.g. 512–4096 bytes) instead of pulling whole files or entire floppy images.
 - **Motor-free floppy status & safe writes**: Listing `~/Amiga` checks `TD_CHANGESTATE` / `TD_PROTSTATUS` without spinning the floppy drive motor. Reads and writes use an 11 KiB Chip RAM track cache, `ETD_*` change-count-guarded I/O (aborting safely if a disk is swapped mid-transfer), `Inhibit("DFx:", DOSTRUE/DOSFALSE)` coordination with AmigaDOS during writes, and automatic motor spin-down on close or after 2 seconds idle.
-- **Zero-RPC local handling of desktop probes**: `getxattr`/`listxattr`, missing-file lookups inside any cached directory, and desktop probe dotfiles (`.directory`, `.hidden`, `.Trash-*`, `.xdg-*`) are answered locally without hitting the Amiga.
+- **Zero-RPC local handling of desktop & Finder probes**: `getxattr`/`listxattr` (`ENOATTR` on macOS, `ENODATA` on Linux), missing-file lookups inside any cached directory, and desktop/Finder probe dotfiles (`.directory`, `.hidden`, `.Trash-*`, `.xdg-*`, `.DS_Store`, `._*`, `.Spotlight-V100`, `.fseventsd`, `.TemporaryItems`, `Icon\r`, etc.) are answered locally without hitting the Amiga.
+- **macOS NFD → NFC Unicode normalization**: Translates macOS decomposed filenames (e.g. `Cafe\u0301`) to precomposed NFC so accented filenames map cleanly to AmigaOS Latin-1.
 - **`TCP_NODELAY` + requester suppression**: Disables Nagle delay on both sides and sets `pr_WindowPtr = -1` on AmigaOS so ejected disks never freeze the server with a Workbench requester.
 
 ---
@@ -60,13 +66,18 @@ amigafs/
 │   ├── dos_ops.c / .h          # V37+ dos.library operations
 │   ├── disk_ops.c / .h         # trackdisk.device DF0.adf..DF3.adf DD/HD R/W
 │   └── open_files.c / .h       # Bounded handle table (16 slots)
-├── linux/
-│   ├── mount_amiga.py          # FUSE mount script (defaults to ~/Amiga)
+├── client/
+│   ├── mount_amiga.py          # Cross-platform Linux & macOS FUSE client
 │   ├── proto_client.py         # Binary RPC client parsing amigafs_proto.h
-│   ├── mock_server.py          # Local mock server for testing on Linux
+│   ├── mock_server.py          # Local mock server for testing without an Amiga
 │   └── requirements.txt        # fusepy
+├── macos/
+│   ├── AmigaFSMenuBar.swift    # Native macOS menu bar launcher & multi-mount manager
+│   ├── generate_icon.swift     # Generates Boing-Ball AppIcon.icns
+│   └── build_app.sh            # Builds macos/AmigaFS.app (optional --install)
+├── linux/                      # Thin compatibility wrappers pointing to client/
 └── tests/
-    └── test_protocol.py        # Protocol, ADF I/O, and FUSE cache tests
+    └── test_protocol.py        # Protocol, ADF I/O, FUSE cache & macOS tests
 ```
 
 ---
@@ -101,34 +112,85 @@ Press **Ctrl-C** at any time to flush pending floppy writes, uninhibit drives, s
 
 ---
 
-## Setting Up & Running the Linux FUSE Client
+## Setting Up & Running the FUSE Client
 
-Install `fusepy` (system `libfuse2` is required by `fusepy`):
+### Linux
+
+Install system `libfuse2` (e.g. `sudo apt install libfuse2` or `sudo dnf install fuse-libs`) and `fusepy`:
 
 ```bash
 python3 -m venv .venv
-.venv/bin/pip install -r linux/requirements.txt
+.venv/bin/pip install -r client/requirements.txt
 ```
 
 Mount your Amiga (replace `<amiga-ip>` with your Amiga's IP address):
 
 ```bash
-.venv/bin/python3 linux/mount_amiga.py <amiga-ip>
+.venv/bin/python3 client/mount_amiga.py <amiga-ip>
 ```
 
 By default this mounts at `~/Amiga` in the foreground (press `Ctrl-C` or run `fusermount -u ~/Amiga` to unmount). Open `~/Amiga` in **Dolphin** or any file manager.
+
+### macOS
+
+1. Install a macOS FUSE backend — either **macFUSE 5+** (supports both kernel and kext-less **FSKit** backends) or **FUSE-T** (kext-less):
+
+```bash
+# Option A: macFUSE 5+ (supports kext and user-space FSKit via --fuse-backend macfuse-fskit)
+brew install --cask macfuse
+
+# Option B: FUSE-T (no kernel extension required)
+brew tap macos-fuse-t/homebrew-cask
+brew install fuse-t
+```
+
+2. Install `fusepy` in a virtual environment:
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r client/requirements.txt
+```
+
+3. Mount your Amiga from the CLI (auto-detects FUSE-T or macFUSE):
+
+```bash
+.venv/bin/python3 client/mount_amiga.py <amiga-ip>
+```
+
+By default this mounts at `~/Amiga` with Finder volume name `Amiga` (press `Ctrl-C` or run `umount ~/Amiga` / `diskutil unmount ~/Amiga` to unmount). Open `~/Amiga` in **Finder** (`open ~/Amiga`).
+
+#### macOS Menu Bar App (`AmigaFS.app`)
+
+For one-click mounting and managing multiple Amigas simultaneously from the macOS menu bar (requires Xcode Command Line Tools):
+
+```bash
+make macos-app
+# Or also install into /Applications:
+macos/build_app.sh --install
+```
+
+Double-click `macos/AmigaFS.app` (or `/Applications/AmigaFS.app`):
+- Adds a Boing-Ball icon to your menu bar and prompts for your Amiga's IP/hostname (with optional friendly label, port, cache TTL, and backend selector).
+- Mounts each Amiga under `~/Amiga/<name>` and opens a Finder window automatically.
+- Supports **multiple simultaneous Amigas**, saved profiles (`~/Library/Application Support/amigafs/profiles.json`), one-click cache flush (`SIGUSR1`), log viewing, and clean unmount on Eject or Quit.
+
+> **Tip for macOS Finder over slow links:** In Finder's View Options (`Cmd+J`), disable **Show icon preview** and **Calculate all sizes** to prevent Finder from opening files and walking subdirectories in the background.
 
 ### Useful Options
 
 ```bash
 # Custom mountpoint and port
-.venv/bin/python3 linux/mount_amiga.py 192.168.1.50 ~/Amiga --port 4100
+.venv/bin/python3 client/mount_amiga.py 192.168.1.50 ~/Amiga --port 4100
 
 # Increase metadata/directory cache TTL (default is 30 s) for slower links
-.venv/bin/python3 linux/mount_amiga.py 192.168.1.50 --cache-ttl 120
+.venv/bin/python3 client/mount_amiga.py 192.168.1.50 --cache-ttl 120
 
-# Override FUSE subtype if you want Dolphin to treat the mount as local instead of remote
-.venv/bin/python3 linux/mount_amiga.py 192.168.1.50 --subtype amigafs
+# macOS: custom Finder volume name and explicit FUSE backend selection
+#   (macfuse, macfuse-fskit for macFUSE 5+ FSKit, or fuse-t)
+.venv/bin/python3 client/mount_amiga.py 192.168.1.50 --volname "Amiga 1200" --fuse-backend macfuse-fskit
+
+# Linux: override FUSE subtype if you want Dolphin to treat the mount as local instead of remote
+.venv/bin/python3 client/mount_amiga.py 192.168.1.50 --subtype amigafs
 
 # Immediately flush cached listings if you changed files directly on the Amiga
 pkill -USR1 -f mount_amiga.py
@@ -150,12 +212,12 @@ Run the unit & integration test suite:
 make test
 ```
 
-Or launch the local mock server and mount it via FUSE to test Dolphin behavior on Linux:
+Or launch the local mock server and mount it via FUSE to test Dolphin or Finder behavior locally:
 
 ```bash
-python3 linux/mock_server.py
+python3 client/mock_server.py
 # In another terminal:
-.venv/bin/python3 linux/mount_amiga.py 127.0.0.1 ~/Amiga
+.venv/bin/python3 client/mount_amiga.py 127.0.0.1 ~/Amiga
 ```
 
 ---

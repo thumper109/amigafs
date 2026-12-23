@@ -1,6 +1,7 @@
 # Build artifacts
 amiga/*.o
 amiga/amigafsd
+macos/AmigaFS.app/
 *.lha
 
 # Python
@@ -15,3 +16,7 @@ venv/
 
 # Editor
 .vscode/
+
+# macOS
+.DS_Store
+._*
