@@ -105,9 +105,16 @@ APPDIR="$TMP_DIR/AppDir"
 mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/share/applications" "$APPDIR/usr/share/icons/hicolor/scalable/apps"
 
 cp -a "$PYI_DIST/amigafs-gui" "$APPDIR/usr/bin/amigafs-gui"
-cp "$REPO_ROOT/linux/amigafs.svg" "$APPDIR/amigafs.svg"
 cp "$REPO_ROOT/linux/amigafs.svg" "$APPDIR/usr/share/icons/hicolor/scalable/apps/amigafs.svg"
-ln -s amigafs.svg "$APPDIR/.DirIcon"
+
+# AppImage spec requires .DirIcon to be PNG (not SVG); render 256x256 PNG via PySide6.
+QT_QPA_PLATFORM=offscreen "$BUILD_PY" -c "
+from PySide6.QtGui import QGuiApplication, QIcon
+app = QGuiApplication([])
+pm = QIcon('${REPO_ROOT}/linux/amigafs.svg').pixmap(256, 256)
+assert not pm.isNull() and pm.save('${APPDIR}/amigafs.png', 'PNG')
+"
+ln -s amigafs.png "$APPDIR/.DirIcon"
 
 cat > "$APPDIR/amigafs.desktop" <<EOF
 [Desktop Entry]
