@@ -12,6 +12,7 @@ eject multiple Amigas running amigafsd.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
+import errno
 import json
 import os
 from pathlib import Path
@@ -29,8 +30,10 @@ from typing import Dict, List, Optional, Tuple
 # Pure-Python profile model, paths, and mount helpers (headless-testable)
 # ---------------------------------------------------------------------------
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
-ICON_PATH = Path(__file__).resolve().parent / "amigafs.svg"
+IS_FROZEN = bool(getattr(sys, "frozen", False))
+BUNDLE_ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+REPO_ROOT = BUNDLE_ROOT if IS_FROZEN else Path(__file__).resolve().parent.parent
+ICON_PATH = (BUNDLE_ROOT / "amigafs.svg") if IS_FROZEN else (Path(__file__).resolve().parent / "amigafs.svg")
 
 
 def xdg_config_dir() -> Path:
@@ -137,6 +140,34 @@ class ProfileStore:
             raise
 
 
+def _in_proc_mounts(path: str) -> bool:
+    """True if `path` appears as an active mount target in /proc/mounts."""
+    norm = os.path.abspath(path).rstrip("/") or "/"
+    try:
+        with open("/proc/mounts", "r", encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                parts = line.split(" ")
+                if len(parts) < 2:
+                    continue
+                target = parts[1].replace("\\040", " ").rstrip("/") or "/"
+                if target == norm:
+                    return True
+    except OSError:
+        pass
+    return False
+
+
+def is_stale_mount_point(path: str) -> bool:
+    """True if `path` is a dead/stale FUSE mountpoint (e.g. ENOTCONN)."""
+    try:
+        os.lstat(path)
+    except OSError as exc:
+        if exc.errno in (errno.ENOTCONN, errno.EIO, errno.ESTALE):
+            return True
+        return False
+    return False
+
+
 def is_mount_point(path: str) -> bool:
     """True if `path` is currently a mounted filesystem root (different st_dev than parent)."""
     try:
@@ -146,6 +177,16 @@ def is_mount_point(path: str) -> bool:
     except OSError:
         return False
     return st_path.st_dev != st_parent.st_dev
+
+
+def _has_installed_desktop_entry(app_id: str = "amigafs") -> bool:
+    xdg_data = Path(os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local" / "share"))
+    candidates = [
+        xdg_data / "applications" / f"{app_id}.desktop",
+        Path("/usr/local/share/applications") / f"{app_id}.desktop",
+        Path("/usr/share/applications") / f"{app_id}.desktop",
+    ]
+    return any(p.is_file() for p in candidates)
 
 
 def find_mount_script(repo_root: Path = REPO_ROOT) -> Optional[Path]:
@@ -208,9 +249,8 @@ def find_mount_python(repo_root: Path = REPO_ROOT, *, use_cache: bool = True) ->
     return result
 
 
-def build_mount_args(profile: AmigaProfile, mount_script: Path) -> List[str]:
-    return [
-        str(mount_script),
+def build_mount_args(profile: AmigaProfile, mount_script: Optional[Path]) -> List[str]:
+    common = [
         profile.host,
         profile.mount_point,
         "--port",
@@ -221,11 +261,31 @@ def build_mount_args(profile: AmigaProfile, mount_script: Path) -> List[str]:
         profile.subtype,
         "--foreground",
     ]
+    if mount_script is None:
+        return ["--run-mount"] + common
+    return [str(mount_script)] + common
+
+
+def resolve_mount_command(profile: AmigaProfile, repo_root: Path = REPO_ROOT) -> Tuple[Optional[str], List[str]]:
+    """Return (executable, args) to launch mount_amiga for both frozen AppImage and source runs."""
+    if IS_FROZEN:
+        return sys.executable, build_mount_args(profile, None)
+    script = find_mount_script(repo_root)
+    if script is None:
+        return None, []
+    return find_mount_python(repo_root), build_mount_args(profile, script)
 
 
 def unmount_path(mount_point: str) -> bool:
-    """Unmount a Linux FUSE mountpoint cleanly using fusermount3/fusermount/umount."""
-    if not is_mount_point(mount_point):
+    """Unmount a Linux FUSE mountpoint cleanly (including stale ENOTCONN mounts)."""
+    def _still_mounted() -> bool:
+        return (
+            is_mount_point(mount_point)
+            or is_stale_mount_point(mount_point)
+            or _in_proc_mounts(mount_point)
+        )
+
+    if not _still_mounted():
         return True
 
     cmds: List[List[str]] = []
@@ -252,9 +312,9 @@ def unmount_path(mount_point: str) -> bool:
             )
         except (OSError, subprocess.SubprocessError):
             continue
-        if not is_mount_point(mount_point):
+        if not _still_mounted():
             return True
-    return not is_mount_point(mount_point)
+    return not _still_mounted()
 
 
 def tail_log(path: str, max_lines: int = 200) -> str:
@@ -931,8 +991,8 @@ if HAS_PYSIDE6:
                 self._mount_profile(prof)
 
         def _mount_profile(self, profile: AmigaProfile) -> None:
-            script = find_mount_script()
-            if script is None:
+            py, args = resolve_mount_command(profile)
+            if py is None:
                 QMessageBox.critical(
                     self,
                     "Missing mount_amiga.py",
@@ -940,9 +1000,35 @@ if HAS_PYSIDE6:
                 )
                 return
 
-            py = find_mount_python()
+            root_mp = str(mounts_root_dir())
+            if is_mount_point(root_mp) or is_stale_mount_point(root_mp):
+                QMessageBox.warning(
+                    self,
+                    "~/Amiga Already Mounted",
+                    f"{root_mp} is currently mounted directly (likely from a CLI session).\n\n"
+                    f"Please unmount it first (e.g. `fusermount -u {root_mp}`), then try again.",
+                )
+                return
+
+            if is_stale_mount_point(profile.mount_point) or _in_proc_mounts(profile.mount_point):
+                unmount_path(profile.mount_point)
+
             mp = Path(profile.mount_point)
-            mp.mkdir(parents=True, exist_ok=True)
+            try:
+                mp.mkdir(parents=True, exist_ok=True)
+            except OSError as exc:
+                QMessageBox.warning(
+                    self,
+                    "Mount Point Unavailable",
+                    f"Could not prepare mount directory:\n{profile.mount_point}\n\n"
+                    f"Reason: {exc}\n\n"
+                    f"If a regular file exists at this path or a stale FUSE mount is stuck, "
+                    f"remove or unmount it (e.g. `fusermount -uz \"{profile.mount_point}\"`) "
+                    f"or change the profile's friendly name.",
+                )
+                self.last_errors[profile.id] = f"Mount point error: {exc}"
+                self._refresh_all_states()
+                return
             log_path = Path(profile.log_file)
             log_path.parent.mkdir(parents=True, exist_ok=True)
             log_fh = open(log_path, "w", encoding="utf-8", buffering=1)
@@ -957,7 +1043,6 @@ if HAS_PYSIDE6:
                 lambda err, pid=profile.id: self._on_proc_error(pid, err)
             )
 
-            args = build_mount_args(profile, script)
             log_fh.write(f"$ {py} {' '.join(args)}\n")
 
             self.last_errors.pop(profile.id, None)
@@ -1127,7 +1212,21 @@ if HAS_PYSIDE6:
             event.accept()
 
 
+def _run_embedded_mount(mount_argv: List[str]) -> int:
+    """Subprocess entrypoint used by frozen AppImage builds to run client/mount_amiga.py."""
+    client_dir = str(REPO_ROOT / "client")
+    if client_dir not in sys.path:
+        sys.path.insert(0, client_dir)
+    import mount_amiga  # type: ignore[import-not-found]
+
+    return int(mount_amiga.main(mount_argv))
+
+
 def main(argv: Optional[List[str]] = None) -> int:
+    raw_argv = list(sys.argv[1:] if argv is None else argv[1:])
+    if raw_argv and raw_argv[0] == "--run-mount":
+        return _run_embedded_mount(raw_argv[1:])
+
     if not HAS_PYSIDE6:
         print(
             "Error: 'PySide6' is not installed in this Python interpreter.\n"
@@ -1141,7 +1240,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     app = QApplication(argv if argv is not None else sys.argv)
     app.setApplicationName("AmigaFS")
     app.setApplicationDisplayName("AmigaFS")
-    app.setDesktopFileName("amigafs")
+    if _has_installed_desktop_entry("amigafs"):
+        app.setDesktopFileName("amigafs")
     if ICON_PATH.is_file():
         app.setWindowIcon(QIcon(str(ICON_PATH)))
 

@@ -1,0 +1,207 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+      - '[0-9]*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version string (e.g. 0.1alpha1)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    name: Run Test Suite
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: make test
+
+  build-amiga:
+    name: Build AmigaOS (.lha)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve release version
+        id: ver
+        run: |
+          if [[ -n "${{ inputs.version }}" ]]; then
+            VER="${{ inputs.version }}"
+          elif [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            VER="${GITHUB_REF#refs/tags/}"
+          else
+            VER="$(date '+%Y-%m-%d')"
+          fi
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+
+      - name: Cross-compile amigafsd (68000 / AmigaOS 2.04-3.2.2)
+        run: |
+          docker run --rm \
+            -v "${GITHUB_WORKSPACE}:/work" \
+            -w /work \
+            amigadev/crosstools:m68k-amigaos \
+            make clean all VERSION="${{ steps.ver.outputs.version }}"
+          ls -lh amiga/amigafsd
+          file amiga/amigafsd
+          strings amiga/amigafsd | grep -E '\$VER:|amigafsd ' | head -n 10
+
+      - name: Package AmigaOS .lha archive
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y jlha-utils
+          amiga/package_amiga.sh --version "${{ steps.ver.outputs.version }}"
+          ls -lh dist/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: amigaos-pkg
+          path: dist/amigafs-*-amigaos.*
+
+  build-linux-appimage:
+    name: Build Linux AppImage (x86_64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve release version
+        id: ver
+        run: |
+          if [[ -n "${{ inputs.version }}" ]]; then
+            VER="${{ inputs.version }}"
+          elif [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            VER="${GITHUB_REF#refs/tags/}"
+          else
+            VER="$(date '+%Y-%m-%d')"
+          fi
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install build environment
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfuse2t64 libegl1 libxkbcommon0 libdbus-1-3 libxcb-cursor0 || \
+            sudo apt-get install -y libfuse2 libegl1 libxkbcommon0 libdbus-1-3 libxcb-cursor0
+          python3 -m venv .build-venv
+          .build-venv/bin/pip install --upgrade pip
+          .build-venv/bin/pip install -r client/requirements.txt -r linux/requirements-gui.txt pyinstaller
+
+      - name: Build AppImage
+        run: |
+          linux/build_appimage.sh \
+            --version "${{ steps.ver.outputs.version }}" \
+            --python .build-venv/bin/python3
+          ls -lh dist/
+
+      - name: Smoke-test frozen AppImage mount entrypoint
+        run: |
+          APPIMG="dist/AmigaFS-${{ steps.ver.outputs.version }}-x86_64.AppImage"
+          APPIMAGE_EXTRACT_AND_RUN=1 "$APPIMG" --run-mount --help
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-appimage
+          path: dist/AmigaFS-*.AppImage
+
+  build-macos-dmg:
+    name: Build macOS Universal (.dmg)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve release version
+        id: ver
+        run: |
+          if [[ -n "${{ inputs.version }}" ]]; then
+            VER="${{ inputs.version }}"
+          elif [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            VER="${GITHUB_REF#refs/tags/}"
+          else
+            VER="$(date '+%Y-%m-%d')"
+          fi
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install fusepy for bundling into AmigaFS.app
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install -r client/requirements.txt
+
+      - name: Build Universal2 AmigaFS.app and DMG
+        run: |
+          macos/build_app.sh \
+            --universal \
+            --release \
+            --version "${{ steps.ver.outputs.version }}" \
+            --dmg "dist/AmigaFS-${{ steps.ver.outputs.version }}-macOS-universal.dmg"
+          lipo -info macos/AmigaFS.app/Contents/MacOS/AmigaFS
+          test -f macos/AmigaFS.app/Contents/Resources/client/fuse.py
+          ls -lh dist/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-dmg
+          path: dist/AmigaFS-*-macOS-universal.dmg
+
+  release:
+    name: Publish GitHub Release
+    needs: [test, build-amiga, build-linux-appimage, build-macos-dmg]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+
+      - name: Compute checksums
+        working-directory: release-artifacts
+        run: |
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF#refs/tags/}"
+          PRERELEASE_FLAG=""
+          if echo "$TAG" | grep -qiE '(alpha|beta|rc|pre)'; then
+            PRERELEASE_FLAG="--prerelease"
+          fi
+
+          cat > /tmp/release_notes.md <<EOF
+          ## AmigaFS ${TAG}
+
+          Cross-platform network filesystem bridge for classic **AmigaOS 2.04–3.2.2** (68000–68060) over any \`bsdsocket.library\` v3+ TCP/IP stack.
+
+          ### Downloads
+          - **AmigaOS (\`amigafs-${TAG}-amigaos.lha\`):** Extract and copy \`C/amigafsd\` to \`C:\`, then run \`amigafsd\` from Shell.
+          - **Linux (\`AmigaFS-${TAG}-x86_64.AppImage\`):** Distro-agnostic PySide6 GUI + FUSE client. Requires system \`libfuse2\` (\`fuse-libs\` on Fedora, \`libfuse2\` on Debian/Ubuntu, \`fuse2\` on Arch). Run \`chmod +x AmigaFS-${TAG}-x86_64.AppImage && ./AmigaFS-${TAG}-x86_64.AppImage\`.
+          - **macOS (\`AmigaFS-${TAG}-macOS-universal.dmg\`):** Universal (Apple Silicon + Intel) menu bar app with bundled \`fusepy\`. Requires **macFUSE 5+** or **FUSE-T**. Because this build is ad-hoc signed, run \`xattr -cr /Applications/AmigaFS.app\` once after dragging to Applications.
+
+          Licensed under **GNU GPLv3 or later**.
+          EOF
+
+          gh release create "$TAG" release-artifacts/* \
+            --title "AmigaFS ${TAG}" \
+            --notes-file /tmp/release_notes.md \
+            $PRERELEASE_FLAG

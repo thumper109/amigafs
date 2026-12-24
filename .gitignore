@@ -3,6 +3,11 @@ amiga/*.o
 amiga/amigafsd
 macos/AmigaFS.app/
 *.lha
+*.AppImage
+*.dmg
+*.spec
+dist/
+build/
 
 # Python
 __pycache__/

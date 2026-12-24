@@ -87,6 +87,16 @@ amigafs/
 
 ---
 
+## Downloads (GitHub Releases)
+
+Pre-built release packages are built automatically on every tagged release:
+
+- **AmigaOS (`amigafs-<ver>-amigaos.lha`):** Extract and copy `C/amigafsd` to `C:` (`Protect C:amigafsd +e`), then run `amigafsd` from an AmigaDOS Shell.
+- **Linux (`AmigaFS-<ver>-x86_64.AppImage`):** Self-contained, distro-agnostic PySide6 GUI + FUSE client (only requires system `libfuse2` / `fuse-libs`). Make executable (`chmod +x`) and run directly.
+- **macOS (`AmigaFS-<ver>-macOS-universal.dmg`):** Universal (Apple Silicon + Intel) menu bar app with bundled `fusepy` (requires **macFUSE 5+** or **FUSE-T**; run `xattr -cr /Applications/AmigaFS.app` once if Gatekeeper prompts on first launch).
+
+---
+
 ## Building the AmigaOS Server (`amigafsd`)
 
 Requires `m68k-amigaos-gcc` (e.g. `/opt/amiga/bin` in `PATH`):
@@ -158,6 +168,7 @@ make linux-app
 ```
 
 Features:
+
 - Manages **multiple simultaneous Amigas** with saved profiles (`~/.config/amigafs/profiles.json`), each mounted under `~/Amiga/<name>`.
 - One-click **Mount / Eject**, **Open** (opens Dolphin, Nautilus, Thunar, etc. via `xdg-open`), **Flush** cache (`SIGUSR1`), and live **View Log** (`~/.local/state/amigafs/<name>.log`).
 - Optional *"Minimize to tray on close"* toggle only shown when your desktop supports a system tray (off by default).
@@ -201,6 +212,7 @@ macos/build_app.sh --install
 ```
 
 Double-click `macos/AmigaFS.app` (or `/Applications/AmigaFS.app`):
+
 - Adds a Boing-Ball icon to your menu bar and prompts for your Amiga's IP/hostname (with optional friendly label, port, cache TTL, and backend selector).
 - Mounts each Amiga under `~/Amiga/<name>` and opens a Finder window automatically.
 - Supports **multiple simultaneous Amigas**, saved profiles (`~/Library/Application Support/amigafs/profiles.json`), one-click cache flush (`SIGUSR1`), log viewing, and clean unmount on Eject or Quit.

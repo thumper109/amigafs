@@ -665,6 +665,8 @@ class LinuxGuiTests(unittest.TestCase):
         self.assertIn("sshfs", args)
         self.assertIn("--foreground", args)
         self.assertTrue((ROOT / "linux" / "amigafs.svg").is_file())
+        self.assertFalse(amigafs_gui.is_stale_mount_point(str(ROOT)))
+        self.assertFalse(amigafs_gui._in_proc_mounts(str(ROOT / "nonexistent_mount_xyz")))
 
 
 if __name__ == "__main__":

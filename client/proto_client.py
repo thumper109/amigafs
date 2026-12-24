@@ -27,7 +27,15 @@ from typing import Dict, List, Optional, Tuple
 # Load shared constants from protocol/amigafs_proto.h
 # ---------------------------------------------------------------------------
 
-_PROTO_HEADER = Path(__file__).resolve().parent.parent / "protocol" / "amigafs_proto.h"
+def _default_proto_header() -> Path:
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        meipass_hdr = Path(getattr(sys, "_MEIPASS")) / "protocol" / "amigafs_proto.h"
+        if meipass_hdr.is_file():
+            return meipass_hdr
+    return Path(__file__).resolve().parent.parent / "protocol" / "amigafs_proto.h"
+
+
+_PROTO_HEADER = _default_proto_header()
 _DEFINE_RE = re.compile(
     r"^\s*#define\s+(AMIGAFS_[A-Z0-9_]+)\s+(0x[0-9A-Fa-f]+|\d+)(?:UL|U|L)?\b"
 )

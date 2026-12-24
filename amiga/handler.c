@@ -15,8 +15,8 @@
 #include "disk_ops.h"
 #include "open_files.h"
 
-#ifndef AMIGAFS_BUILD_DATE
-#define AMIGAFS_BUILD_DATE __DATE__
+#ifndef AMIGAFS_VERSION
+#define AMIGAFS_VERSION __DATE__
 #endif
 
 static BOOL is_root_path(const char *p)
@@ -57,7 +57,7 @@ static UWORD handle_hello(BufReader *r, BufWriter *w)
     bw_u16(w, AMIGAFS_PROTO_VERSION);
     bw_u16(w, neg_chunk);
     bw_u32(w, AMIGAFS_CAP_RAW_ADF_RW);
-    bw_str(w, "amigafsd " AMIGAFS_BUILD_DATE);
+    bw_str(w, "amigafsd " AMIGAFS_VERSION);
     return AMIGAFS_OK;
 }
 

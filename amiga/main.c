@@ -36,15 +36,18 @@
 #include "open_files.h"
 #include "handler.h"
 
-#ifndef AMIGAFS_BUILD_DATE
-#define AMIGAFS_BUILD_DATE __DATE__
+#ifndef AMIGAFS_VERSION
+#define AMIGAFS_VERSION __DATE__
+#endif
+#ifndef AMIGAFS_AMIGA_VER
+#define AMIGAFS_AMIGA_VER "0.0"
 #endif
 #ifndef AMIGAFS_AMIGA_DATE
 #define AMIGAFS_AMIGA_DATE __DATE__
 #endif
 
 const char __attribute__((used)) verstag[] =
-    "$VER: amigafsd 0.0 (" AMIGAFS_AMIGA_DATE ")";
+    "$VER: amigafsd " AMIGAFS_AMIGA_VER " (" AMIGAFS_AMIGA_DATE ")";
 
 struct Library *SocketBase = NULL;
 
@@ -75,7 +78,7 @@ static void print_banner(LONG port)
     LONG u;
     BOOL any = FALSE;
 
-    Printf((CONST_STRPTR)"amigafsd " AMIGAFS_BUILD_DATE " listening on TCP port %ld (floppies:", port);
+    Printf((CONST_STRPTR)"amigafsd " AMIGAFS_VERSION " listening on TCP port %ld (floppies:", port);
     for (u = 0; u < DISK_MAX_UNITS; u++) {
         if (disk_ops_unit_present(u)) {
             Printf((CONST_STRPTR)" DF%ld", u);
