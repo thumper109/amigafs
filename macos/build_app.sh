@@ -108,7 +108,9 @@ cp "$REPO_ROOT/protocol/amigafs_proto.h" "$RES_DIR/protocol/"
 chmod +x "$RES_DIR/client/mount_amiga.py"
 
 if [[ -n "$PYTHON_PATH" ]]; then
-    FUSE_PY="$("$PYTHON_PATH" -c 'import fuse; print(fuse.__file__)' 2>/dev/null || true)"
+    # Use importlib.util.find_spec so fuse.py is located without executing it
+    # (importing fusepy fails on build hosts that don't have libfuse installed).
+    FUSE_PY="$("$PYTHON_PATH" -c 'import importlib.util; s = importlib.util.find_spec("fuse"); print(s.origin if s and s.origin else "")' 2>/dev/null || true)"
     if [[ -n "$FUSE_PY" && -f "$FUSE_PY" ]]; then
         cp "$FUSE_PY" "$RES_DIR/client/fuse.py"
         echo "Bundled fusepy: $FUSE_PY"
